@@ -2,7 +2,12 @@
  parcelStore.guard();
  document.title='온결 다필지 · 토지건물';
  const bar=document.getElementById('syncBar');
- bar.innerHTML='<div class="sb-box" style="padding:16px"><b>다필지 전용 저장소 · 이 브라우저</b><span>최초 복사 '+parcelStore.getItem('imported')+'건</span><button class="btn gh" onclick="parcelStore.importFile()">기존 토건에서 빠진 건 추가</button><button class="btn gh" onclick="histFlush();parcelStore.backup()">백업 받기</button><button class="btn gh" onclick="parcelStore.fromBackup()">기존 GitHub 백업에서 빠진 건 추가</button><label class="btn gh">백업에서 추가<input type=file hidden accept=".json" onchange="if(this.files[0])parcelStore.importFile(this.files[0])"></label>같은 접수번호는 유지됩니다. 다른 기기에서는 백업 파일을 옮겨 주세요.</div>';
+ bar.innerHTML='<div class="sb-box" style="padding:16px"><b>다필지 전용 저장소 · 이 브라우저</b><span>최초 복사 '+parcelStore.getItem('imported')+'건</span><button class="btn gh" onclick="parcelStore.importFile()">기존 토건에서 빠진 건 추가</button><button class="btn gh" onclick="histFlush();parcelStore.backup()">백업 받기</button><button class="btn gh" onclick="parcelStore.fromBackup()">기존 GitHub 백업에서 빠진 건 추가</button><label class="btn gh">백업에서 추가<input type=file hidden accept=".json" onchange="if(this.files[0])parcelStore.importFile(this.files[0])"></label>백업 추가는 같은 번호를 유지합니다. 변경분은 상단의 ‘기존 앱과 동기화’를 이용하세요. 다른 기기에서는 백업 파일을 옮겨 주세요.</div>';
+ const sync=document.createElement('button');
+ sync.className='st-btn';sync.style='background:#e9f1ff;color:#174bbf;font-weight:bold';
+ sync.textContent='기존 앱과 동기화';sync.title='기존 토건에서 새 평가서와 변경분만 가져옵니다. 원본은 변경되지 않습니다.';
+ sync.onclick=()=>parcelStore.pull();
+ document.getElementById('st-status').before(sync);
  const badge=document.createElement('button');
  badge.className='st-btn';badge.textContent='다필지 · '+getLandList().length+'건';
  badge.onclick=()=>document.querySelector('[data-do=sync]').click();
@@ -24,7 +29,7 @@
   frame.style.display=visible?'block':'none';
   if(visible){
    calcGongsi();
-   if(!frame.src)frame.src='/ongyeol-parcel/work.html';
+   if(!frame.src)frame.src='/ongyeol-parcel/work.html?v=2';
    else frame.contentWindow.refresh?.()
   }
  }
