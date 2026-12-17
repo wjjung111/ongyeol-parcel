@@ -39,7 +39,7 @@
   })
  }
  function backup(){
-  const data=Object.fromEntries([...map].filter(([k])=>valid.test(k)||k.startsWith('review:')||k==='parcel-draft'));
+  const data=Object.fromEntries([...map].filter(([k])=>valid.test(k)||k.startsWith('review:')||k.startsWith('original:')||k==='parcel-draft'));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'ongyeol-parcel',data})],{type:'application/json'}));
   a.download='온결-다필지-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }
@@ -49,7 +49,8 @@
   const old=JSON.parse(decode(list,get(list))||'[]');
   let count=0;
   for(const k of Object.keys(src||localStorage)){
-   if(k===list||map.has(k)||!(valid.test(k)||src&&(k.startsWith('review:')||k==='parcel-draft')))continue;
+   if(k.startsWith('original:')&&map.has(key+k.slice(9)))continue;
+   if(k===list||map.has(k)||!(valid.test(k)||src&&(k.startsWith('review:')||k.startsWith('original:')||k==='parcel-draft')))continue;
    if(typeof get(k)!=='string')continue;
    const v=decode(k,get(k));
    if(v.startsWith('\x01LZ1'))throw Error('압축 자료 확인이 필요합니다');
@@ -69,28 +70,33 @@
   return count
  }
  if(!map.has('imported'))await migrate();
- window.parcelStore={
-  getItem:k=>map.get(k)??null,setItem:(k,v)=>set(k,String(v)),removeItem:k=>set(k,null),
-  key:i=>[...map.keys()][i]??null,get length(){return map.size},backup,
-
-  async fromBackup(){
-   try{
+ async function readOriginal(){
     const g=localStorage.getItem('arap-gh-gist-id'),t=localStorage.getItem('arap-gh-token');
     if(!t||!g||!/^[0-9a-f]+$/i.test(g))throw Error('이 브라우저에 연결된 기존 백업이 없습니다. 기존 토건의 JSON 백업 파일을 이용하세요.');
-    const res=await fetch('https://api.github.com/gists/'+g,{headers:{Authorization:'Bearer '+t},redirect:'error',cache:'no-store'});
+    const res=await fetch('https://api.github.com/gists/'+g,{headers:{Authorization:'Bearer '+t},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
     if(!res.ok)throw Error('기존 GitHub 백업을 읽을 수 없습니다.');
     const f=(await res.json()).files['arap_sync_toji.json'];
     if(!f)throw Error('토건 백업이 없습니다.');
     let raw=f.content;
     if(f.truncated){
      if(new URL(f.raw_url).origin!=='https://gist.githubusercontent.com')throw Error('백업 주소 확인 필요');
-     raw=await (await fetch(f.raw_url)).text()
+     raw=await (await fetch(f.raw_url,{cache:'no-store',signal:AbortSignal.timeout(15000)})).text()
     }
     const obj=JSON.parse(raw),data={[list]:JSON.stringify(obj.list)};
     for(const it of obj.list){
      data[key+it.id]=obj.cases[it.id];
      if(obj.memos?.[it.id])data[prefix+'memo:'+it.id]=obj.memos[it.id]
     }
+    return data
+ }
+ window.parcelStore={
+  pull:()=>pullOriginal({map,write,remote:readOriginal,ready:()=>!failed&&window.saveStatus!=='❌'}),
+  getItem:k=>map.get(k)??null,setItem:(k,v)=>set(k,String(v)),removeItem:k=>set(k,null),
+  key:i=>[...map.keys()][i]??null,get length(){return map.size},backup,
+
+  async fromBackup(){
+   try{
+    const data=await readOriginal();
     window.histFlush();const n=await migrate(data);
     alert('기존 백업에서 '+n+'건 추가 · 같은 번호는 유지했습니다.');location.reload()
    }catch(e){alert(e.message)}
