@@ -31,7 +31,7 @@
   frame.style.display=visible?'block':'none';
   if(visible){
    calcGongsi();
-   if(!frame.src)frame.src='/ongyeol-parcel/workbench.html?v=3';
+   if(!frame.src)frame.src='/ongyeol-parcel/workbench.html?v=6';
    else frame.contentWindow.refresh?.()
   }
  }
