@@ -52,6 +52,7 @@
  }
  async function migrate(src=originalLocal(),options={}){
   const {add,stats}=parcelMigration.plan(map,src,decode,options);
+  if(options.preferNewer)await parcelMigration.seed(add,map);
   if(!map.has('imported'))add.set('imported',String(stats.created));
   if(add.size){await write(add);add.forEach((v,k)=>map.set(k,v))}
   return stats
@@ -72,9 +73,33 @@
     const data={[list]:JSON.stringify(obj.list)};
     for(const it of obj.list){
      data[key+it.id]=obj.cases[it.id];
-     if(obj.memos?.[it.id])data[prefix+'memo:'+it.id]=obj.memos[it.id]
+     if(obj.memos?.[it.id]!=null)data[prefix+'memo:'+it.id]=obj.memos[it.id]
     }
     return data
+ }
+ // Older releases mixed imported conflicts with rotating snapshots.
+ if(!map.has('protected-history-v1')){
+  const add=new Map([['protected-history-v1','1']]);
+  for(const [k,v] of map)if(k.startsWith(prefix+'bak:')){
+   add.set(k,JSON.stringify(parcelMigration.pin(JSON.parse(parcelMigration.normalize(k,v)))));
+  }
+  // Recover legacy single-snapshot histories skipped by v3 without touching active cases.
+  if(map.has('migration-v3')){
+   const local=originalLocal(),meta=JSON.parse(map.get('migration-v3'));
+   const entries=Object.entries(local).filter(([k])=>k.startsWith(prefix+'bak:'));
+   const {add:converted}=parcelMigration.plan(map,Object.fromEntries(entries),decode);
+   let recovered=0;
+   for(const [k,v] of entries){
+    if(!converted.has(k))continue;
+    if(!Array.isArray(JSON.parse(decode(k,v))))recovered++;
+    add.set(k,JSON.stringify(parcelMigration.pin(JSON.parse(converted.get(k)))));
+   }
+   if(meta.local&&recovered){
+    meta.local.invalid=Math.max(0,meta.local.invalid-recovered);
+    add.set('migration-v3',JSON.stringify(meta));
+   }
+  }
+  await write(add);add.forEach((v,k)=>map.set(k,v));
  }
  // One-time complete import for both brand-new and previously installed copies.
  // Subsequent edits are independent, so a refresh never silently pulls old data back.
@@ -96,10 +121,30 @@
    memos:[...map.keys()].filter(k=>k.startsWith(prefix+'memo:')).length,
    history:[...map.keys()].filter(k=>k.startsWith(prefix+'bak:')).length,
    trash:archive.length, cloud:migration.cloud?.source??null, warning:migration.error,
+   missing:(migration.cloud?.missing||0)+(migration.local?.missing||0),
    invalid:(migration.local?.invalid||0)+(migration.cloud?.invalid||0),
   };
  }
+ async function rename(prev,id,doc,label,draft){
+  if(failed||map.has(key+id)||!map.has(key+prev))throw Error('원본과 새 접수번호를 확인하세요.');
+  const add=new Map([[key+id,doc],[draft,doc],[key+prev,null]]);
+  const rows=JSON.parse(map.get(list)||'[]').filter(c=>c.id!==prev&&c.id!==id);
+  rows.unshift({id,label,updated:new Date().toISOString()});
+  add.set(list,JSON.stringify(rows));
+  for(const part of ['bak:','memo:']){
+   const src=prefix+part+prev,dest=prefix+part+id;
+   const a=JSON.parse(map.get(src)||'[]'),b=JSON.parse(map.get(dest)||'[]');
+   if(part==='bak:')a.push({t:Date.now(),data:JSON.parse(map.get(key+prev)),pinned:true});
+   if(a.length||b.length)add.set(dest,JSON.stringify(part==='bak:'?parcelMigration.history(a,b):parcelMigration.mergeArray(a,b)));
+   add.set(src,null);
+  }
+  parcelMigration.reviews(map,add,prev,id,true);
+  add.set('original:'+id,null);
+  await write(add);
+  add.forEach((v,k)=>v===null?map.delete(k):map.set(k,v));
+ }
  window.parcelStore={
+  rename,
   pull:()=>pullOriginal({map,write,remote:readOriginal,ready:()=>!failed&&window.saveStatus!=='❌'}),
   getItem:k=>map.get(k)??null,setItem:(k,v)=>set(k,String(v)),removeItem:k=>set(k,null),
   key:i=>[...map.keys()][i]??null,get length(){return map.size},backup,migrationStatus,
@@ -109,13 +154,13 @@
     const data=await readOriginal();
     window.histFlush();const s=await migrate(data);
     migration={...migration,cloud:s,error:''};await write([['migration-v3',JSON.stringify(migration)]]);map.set('migration-v3',JSON.stringify(migration));
-    alert('기존 백업에서 '+s.created+'건 추가 · 이전 버전 '+s.preserved+'건 보존'+(s.missing||s.invalid?' · 확인 필요 '+(s.missing+s.invalid)+'건':''));location.reload()
+    alert('기존 백업에서 '+s.created+'건 추가 · 다른 판 '+s.preserved+'건 고정 보관'+(s.missing||s.invalid?' · 확인 필요 '+(s.missing+s.invalid)+'건':''));location.reload()
    }catch(e){alert(e.message)}
   },
   async importFile(file){
    try{window.histFlush();const obj=file?JSON.parse(await file.text()):null;
     if(file&&(!['ongyeol-backup','ongyeol-parcel'].includes(obj.app)||!obj.data))throw Error('온결 백업 JSON을 선택하세요.');
-    const s=await migrate(obj?.data);alert('평가서 '+s.created+'건 추가 · 이전 버전 '+s.preserved+'건 보존'+(s.missing||s.invalid?' · 확인 필요 '+(s.missing+s.invalid)+'건':''));location.reload()
+    const s=await migrate(obj?.data);alert('평가서 '+s.created+'건 추가 · 다른 판 '+s.preserved+'건 고정 보관'+(s.missing||s.invalid?' · 확인 필요 '+(s.missing+s.invalid)+'건':''));location.reload()
    }catch(e){alert(e.message)}
   },
   guard(){window.addEventListener('beforeunload',e=>{if(pending||failed){e.preventDefault();e.returnValue=''}})}
