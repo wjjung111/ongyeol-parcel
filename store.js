@@ -80,14 +80,24 @@
  // Older releases mixed imported conflicts with rotating snapshots.
  if(!map.has('protected-history-v1')){
   const add=new Map([['protected-history-v1','1']]);
-  for(const [k,v] of map)if(k.startsWith(prefix+'bak:')){
-   add.set(k,JSON.stringify(parcelMigration.pin(JSON.parse(parcelMigration.normalize(k,v)))));
+  const clean=new Map(map);
+  for(const [k,v] of map)if(k.startsWith(prefix+'bak:')||k.startsWith(prefix+'memo:')){
+   try{
+    const raw=parcelMigration.normalize(k,v);
+    const value=k.startsWith(prefix+'bak:')?JSON.stringify(parcelMigration.pin(JSON.parse(raw))):raw;
+    clean.set(k,value);
+    if(value!==v)add.set(k,value);
+   }catch{
+    // Keep the exact damaged payload in the same transaction and in file exports.
+    add.set('quarantine:'+k,JSON.stringify({raw:v}));
+    clean.set(k,'[]');add.set(k,'[]');
+   }
   }
   // Recover legacy single-snapshot histories skipped by v3 without touching active cases.
   if(map.has('migration-v3')){
    const local=originalLocal(),meta=JSON.parse(map.get('migration-v3'));
    const entries=Object.entries(local).filter(([k])=>k.startsWith(prefix+'bak:'));
-   const {add:converted}=parcelMigration.plan(map,Object.fromEntries(entries),decode);
+   const {add:converted}=parcelMigration.plan(clean,Object.fromEntries(entries),decode);
    let recovered=0;
    for(const [k,v] of entries){
     if(!converted.has(k))continue;
@@ -120,7 +130,7 @@
    total:JSON.parse(map.get(list)||'[]').length,
    memos:[...map.keys()].filter(k=>k.startsWith(prefix+'memo:')).length,
    history:[...map.keys()].filter(k=>k.startsWith(prefix+'bak:')).length,
-   trash:archive.length, cloud:migration.cloud?.source??null, warning:migration.error,
+   trash:archive.length, cloud:migration.cloud?.source??null, warning:[migration.error,[...map.keys()].filter(k=>k.startsWith('quarantine:')).length?'형식 오류 원문 별도 보관 · 백업 파일에서 확인':''].filter(Boolean).join(' · '),
    missing:(migration.cloud?.missing||0)+(migration.local?.missing||0),
    invalid:(migration.local?.invalid||0)+(migration.cloud?.invalid||0),
   };

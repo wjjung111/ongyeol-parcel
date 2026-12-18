@@ -1,7 +1,7 @@
 // Import only appraisal records. All reads and writes stay on the same browser origin.
 const parcelMigration = (() => {
   const root='tojigeonmul-', list=root+'list', body=root+'case:', memo=root+'memo:', bak=root+'bak:', trash=root+'trash';
-  const valid=k=>/^tojigeonmul-(case:|bak:|memo:|trash$|list$|v0\.2$|v2-studio$)/.test(k)||k==='parcel-draft'||k.startsWith('review:')||k.startsWith('original:');
+  const valid=k=>/^tojigeonmul-(case:|bak:|memo:|trash$|list$|v0\.2$|v2-studio$)/.test(k)||k==='parcel-draft'||k.startsWith('quarantine:tojigeonmul-')||k.startsWith('review:')||k.startsWith('original:');
   const parse=(raw,fallback)=>raw==null?fallback:JSON.parse(raw);
   const stamp=x=>typeof x==='number'?x:Date.parse(x)||0;
   const revision=o=>parseInt(String(o?._rev||'').split('.')[0],36)||0;
@@ -20,6 +20,8 @@ const parcelMigration = (() => {
   }
   function normalize(k,raw){
     const v=JSON.parse(raw);
+    if(k.startsWith(bak)&&Array.isArray(v)&&v.some(x=>!x||typeof x.data!=='object'||!x.data))throw Error('이전 버전 형식 확인 필요');
+    if(k.startsWith(memo)&&Array.isArray(v)&&v.some(x=>!x||typeof x!=='object'))throw Error('메모 형식 확인 필요');
     if(k.startsWith(bak)&&!Array.isArray(v)){
       if(v?.ov)return JSON.stringify([{t:revision(v),data:v,pinned:true}]);
       if(v?.data?.ov)return JSON.stringify([{...v,pinned:true}]);

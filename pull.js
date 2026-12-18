@@ -14,12 +14,14 @@ async function pullOriginal({map,write,remote,ready}){
    if(raw?.startsWith('\x01LZ1'))throw Error('원본 압축을 풀지 못했습니다.');
    return raw
   };
-  let warning='',missing=0,created=0,changed=0,copies=0,stale=0;
+  let warning='',invalid=0,missing=0,created=0,changed=0,copies=0,stale=0;
   let cloud;
   try{cloud=await remote()}catch(e){warning='GitHub 백업을 읽지 못해 이 브라우저의 기존 토건만 확인했습니다.'}
   function collect(rows,read){
    for(const item of rows){
-    const id=item.id,raw=read(body+id);
+    const id=item.id;
+    let raw;
+    try{raw=read(body+id)}catch{missing++;continue}
     if(!raw){if(!source.has(id))missing++;continue}
     let data;
     try{data=JSON.parse(raw)}catch{missing++;continue}
@@ -27,10 +29,15 @@ async function pullOriginal({map,write,remote,ready}){
     const time=stamp(item.updated)||window.revTime(data._rev)||0;
     const old=source.get(id);
     if(old&&old.time>time)continue;
-    const noteRaw=read(memo+id)??old?.notes;
-    const notes=noteRaw==null?null:parcelMigration.normalize(memo+id,noteRaw);
-    if(notes!=null&&!Array.isArray(JSON.parse(notes)))throw Error('메모 형식을 확인하세요.');
-    source.set(id,{item,raw,data,time,notes,history:read(bak+id)})
+    function optional(k,fallback){
+     try{
+      const v=read(k);
+      return v==null?fallback:parcelMigration.normalize(k,v);
+     }catch{invalid++;return fallback}
+    }
+    const notes=optional(memo+id,old?.notes);
+    const history=optional(bak+id,old?.history);
+    source.set(id,{item,raw,data,time,notes,history})
    }
   }
   if(cloud)collect(JSON.parse(cloud[list]),k=>cloud[k]==null?null:decode(k,parcelMigration.rawValue(k,cloud[k])));
@@ -55,7 +62,7 @@ async function pullOriginal({map,write,remote,ready}){
    let replaceNotes=notes!=null&&next.memo!==prev?.memo&&next.memo!==myMemo;
    if(JSON.stringify(next)!==snapshot.get(track))add.set(track,JSON.stringify(next));
    const prior=JSON.parse(snapshot.get(bak+id)||'[]');
-   const imported=history?JSON.parse(parcelMigration.normalize(bak+id,history)):[];
+   const imported=history?JSON.parse(history):[];
    if(!Array.isArray(imported))throw Error('이전 버전 형식을 확인하세요.');
    const keep=entries=>{
     const merged=mergeHistory(prior,[...pin(imported),...entries]);
@@ -102,7 +109,7 @@ async function pullOriginal({map,write,remote,ready}){
   if(created||changed)add.set(list,JSON.stringify(rows.sort((a,b)=>stamp(b.updated)-stamp(a.updated))));
   if(!ready()||window.saveTimer||[...add.keys()].some(k=>snapshot.get(k)!==map.get(k)))throw Error('작업 중 변경이 있어 중단했습니다. 저장 후 다시 시도하세요.');
   if(add.size){await write(add);add.forEach((v,k)=>map.set(k,v))}
-  const result=['신규 '+created+'건 · 변경 '+changed+'건',baseline?'첫 비교 '+baseline+'건 · 다필지 본문 유지, 다른 원본은 이전 버전에 보관하고 메모는 합쳤습니다.':'',copies?'새 앱의 기존 작업 '+copies+'건은 평가서 목록에 ‘다필지보관’으로 남겼습니다.':'',warning,missing?'본문 없는 항목 '+missing+'건 제외':'',stale?'예전 버전 '+stale+'건 제외':''].filter(Boolean).join('\n');
+  const result=['신규 '+created+'건 · 변경 '+changed+'건',baseline?'첫 비교 '+baseline+'건 · 다필지 본문 유지, 다른 원본은 이전 버전에 보관하고 메모는 합쳤습니다.':'',copies?'새 앱의 기존 작업 '+copies+'건은 평가서 목록에 ‘다필지보관’으로 남겼습니다.':'',warning,invalid?'메모·이력 형식 확인 '+invalid+'건 · 해당 항목은 원본에 유지했습니다.':'',missing?'본문 없는 항목 '+missing+'건 제외':'',stale?'예전 버전 '+stale+'건 제외':''].filter(Boolean).join('\n');
   alert(result);
   if(created||changed||baseline){
    const url=new URL(location.href);

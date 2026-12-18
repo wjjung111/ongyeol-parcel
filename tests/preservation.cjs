@@ -7,7 +7,7 @@ const source=n=>({[list]:JSON.stringify([{id:'A',updated:n}]),[body+'A']:raw(n)}
 const read=f=>fs.readFileSync(require.resolve('../'+f),'utf8');
 async function pull(map,src){
  let message;
- const ctx={parcelMigration,window:{histFlush(){},newRev:()=>1,currentId:'A'},alert:s=>message=s,
+ const ctx={parcelMigration,window:{histFlush(){},revTime:()=>0,newRev:()=>1,currentId:'A'},alert:s=>message=s,
  document:{createElement:()=>({showModal(){},remove(){}}),body:{append(){}}},
  location:{href:'https://example.org/',reload(){}},URL,localStorage:{getItem:k=>src[k]??null},decode:(_,v)=>v};
  vm.runInNewContext(read('pull.js'),ctx);
@@ -51,6 +51,10 @@ async function pull(map,src){
  await pull(edited,source(40));
  assert.equal(edited.get(body+'A'),raw(50));
  assert.ok(JSON.parse(edited.get(bak+'A')).some(x=>x.pinned&&x.data.n===40));
+ const damaged=new Map();
+ await pull(damaged,{...source(9),[bak+'A']:'"broken"',[memo+'A']:'bad',
+  [body+'B']:raw(8),[list]:JSON.stringify([{id:'A'},{id:'B'}])});
+ assert.ok(damaged.has(body+'A')&&damaged.has(body+'B')&&!damaged.has(bak+'A')&&!damaged.has(memo+'A'));
  const resurrect=new Map([[bak+'A',JSON.stringify([{t:1,data:doc(1)}])]]);
  await pull(resurrect,{...source(9),[bak+'A']:JSON.stringify([{t:2,data:doc(2)}])});
  assert.equal(JSON.parse(resurrect.get(bak+'A')).length,2);
