@@ -32,19 +32,22 @@ async function pullOriginal({map,write,remote,ready}){
     source.set(id,{item,raw,data,time,notes,history:read(bak+id)})
    }
   }
-  if(cloud)collect(JSON.parse(cloud[list]),k=>cloud[k]);
+  if(cloud)collect(JSON.parse(cloud[list]),k=>decode(k,cloud[k]));
   collect(JSON.parse(decoded(list)||'[]'),decoded);
   window.histFlush();
   if(!ready())throw Error('현재 평가서의 저장 상태를 확인하세요.');
   const current=window.currentId;
   const rows=JSON.parse(map.get(list)||'[]');
   const snapshot=new Map(map);
+  const trash=JSON.parse(snapshot.get('tojigeonmul-trash')||'[]');
+  const originalTrash=JSON.parse(decoded('tojigeonmul-trash')||'[]');
   const hash=async raw=>{
    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
    return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
   };
   const digest=o=>hash(JSON.stringify({...o,_curId:undefined,_rev:undefined}));
   for(const [id,{item,raw,data,time,notes,history}] of source){
+   if(!snapshot.has(body+id)&&[...trash,...originalTrash].some(t=>t.id===id&&stamp(t.t)>=time)){stale++;continue;}
    const track='original:'+id,prev=JSON.parse(snapshot.get(track)||'null');
    if(prev&&prev.time>time){stale++;continue}
    const local=snapshot.get(body+id),mine=local&&JSON.parse(local),myNotes=snapshot.get(memo+id)||'[]';
