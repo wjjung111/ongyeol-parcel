@@ -22,7 +22,7 @@ assert.equal(JSON.parse(target.get(list)).length,65);
 assert.equal(target.get('parcel-draft'),local[root+'v0.2']);
 assert.equal(target.get(memo+'_studio_temp'),local[memo+'_temp']);
 assert.equal(target.has('arap-gh-token'),false);
-assert.equal(target.get(bak+'case0'),local[bak+'case0']);
+assert.deepEqual(JSON.parse(target.get(bak+'case0')),[{...JSON.parse(local[bak+'case0'])[0],pinned:true}]);
 assert.equal(target.get(trash),local[trash]);
 
 const cloud={
