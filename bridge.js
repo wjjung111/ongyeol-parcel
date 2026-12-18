@@ -29,7 +29,7 @@
   frame.style.display=visible?'block':'none';
   if(visible){
    calcGongsi();
-   if(!frame.src)frame.src='/ongyeol-parcel/work.html?v=2';
+   if(!frame.src)frame.src='/ongyeol-parcel/workbench.html?v=3';
    else frame.contentWindow.refresh?.()
   }
  }

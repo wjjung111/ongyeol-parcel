@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>공시지가기준법 · 온결 다필지</title>
+  <link rel="stylesheet" href="workbench.css?v=3">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="mark">O</span> 온결 <span class="muted">다필지</span></div>
+    <span class="divider"></span><strong>공시지가기준법</strong>
+    <span class="spacer"></span>
+    <button data-jump="standards">공통 근거</button><button data-jump="bundles">개별요인</button><button data-jump="parcels">필지별 검산</button>
+    <button data-go="overview">평가서 총괄</button><button data-detail="gsStdCard">상세 편집</button><button data-go="georae" class="primary">거래사례비교법 →</button>
+  </header>
+  <main>
+    <div id="summary"></div>
+    <section class="panel" id="standards"></section>
+    <section class="panel" id="bundles"></section>
+    <section class="panel" id="parcels"></section>
+  </main>
+  <footer id="footer"></footer>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <script src="workbench.js?v=3"></script>
+</body>
+</html>
