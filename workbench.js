@@ -15,7 +15,12 @@
   const chip = (text,cls='') => `<span class="chip ${cls}">${esc(text)}</span>`;
   const option = (value,text,sel) => `<option value="${esc(value)}" ${String(value)===String(sel)?'selected':''}>${esc(text)}</option>`;
   let rows=[], standards=[], bundles=[], current, baseline=0, filter='all', query='', pendingOnly=false, detailKey=null, showAttributes=false, showPartner=false, showEvidence=true;
-  const checked = new Set();
+  const checked = new Set(), waiting=new Set();
+  const blank=s=>!String(s?.소재지||'').trim()&&!String(s?.지번||'').trim();
+  const missing=p=>waiting.has(p.key)||blank(w.STDS[p.r.stdIdx]);
+  const grouped=()=>w.isLandGroup()&&!w.zoneMode();
+  const editor=window.standardEditor?.({w,esc,letter,notify,update,clear:()=>{filter='all';}});
+
   let noticeTimer;
 
   function notify(text){
@@ -54,20 +59,23 @@
       if(!groups.has(key))groups.set(key,{key,j:p.r.stdIdx,name:p.bundle||'',rows:[]});
       groups.get(key).rows.push(p);
     }
-    bundles=Array.from(groups.values());
-    if(current!==w.currentId){current=w.currentId;baseline=sum(rows);filter='all';query='';pendingOnly=false;detailKey=null;checked.clear();}
+    bundles=Array.from(groups.values()).sort((a,b)=>a.j-b.j);
+    standards.sort((a,b)=>a.j-b.j);
+    if(current!==w.currentId){current=w.currentId;baseline=sum(rows);filter='all';query='';pendingOnly=false;detailKey=null;checked.clear();waiting.clear();}
     for(const key of checked)if(!rows.some(p=>p.key===key))checked.delete(key);
-    if(filter!=='all'&&!standards.some(s=>String(s.j)===filter))filter='all';
+    for(const key of waiting)if(standards.length<2||!parcel(key))waiting.delete(key);
+    if(filter==='missing'&&!rows.some(missing))filter='all';
+    if(filter!=='missing'&&filter!=='all'&&!standards.some(s=>String(s.j)===filter))filter='all';
   }
-  function visibleRows(){return rows.filter(p=>(filter==='all'||String(p.r.stdIdx)===filter)&&(!pendingOnly||!p.done)&&`${p.no} ${p.name} ${p.bundle} ${p.l['지목']||''} ${p.l['이용상황']||''}`.toLowerCase().includes(query.toLowerCase()));}
+  function visibleRows(){return rows.filter(p=>(filter==='all'||(filter==='missing'?missing(p):String(p.r.stdIdx)===filter))&&(!pendingOnly||!p.done)&&`${p.no} ${p.name} ${p.bundle} ${p.l['지목']||''} ${p.l['이용상황']||''}`.toLowerCase().includes(query.toLowerCase()));}
   function parcel(key){return rows.find(p=>p.key===String(key));}
-  function stdSelect(p, action){return `<select aria-label="${esc(p.no+'번 비교표준지')}" data-${action}="${esc(p.key)}">${standards.map(s=>option(s.j,`${letter(s.j)} · ${standardName(s.j)}`,p.r.stdIdx)).join('')}</select>`;}
+  function stdSelect(p, action){return `<select aria-label="${esc(p.no+'번 비교표준지')}" data-${action}="${esc(p.key)}">${missing(p)?'<option value="" disabled selected>미배정</option>':''}${standards.map(s=>option(s.j,`${letter(s.j)} · ${standardName(s.j)}`,missing(p)?'':p.r.stdIdx)).join('')}</select>`;}
   function rowIdentity(p){return `<div class="identity"><span class="num">${esc(p.no)}</span><div><b>${esc(p.name)}</b><small>${esc([p.l['지목'],p.l['이용상황'],p.l['도로교통']].filter(Boolean).join(' · '))}</small></div></div>`;}
   function metric(title,value,cls=''){return `<div class="metric ${cls}"><span>${title}</span><strong>${value}</strong></div>`;}
   function renderSummary(){
     const address=w.document.getElementById('sd_addr')?.textContent||rows[0]?.name||'대상물건 미입력';
     const other=w.GEORAE_RESULT?.total||0, gap=other&&sum(rows)?(other/sum(rows)-1)*100:0;
-    $('summary').innerHTML=`<div class="case"><div><small>${esc(w.currentId||'미저장 평가서')}　·　기준시점 ${esc(w.document.getElementById('sd_gijun')?.textContent||'미입력')}</small><h1>${esc(address)}</h1><small>공시지가기준법 산출 · ${standards.length}개 표준지 · 개별요인 ${bundles.length}묶음</small></div><div class="metrics">${metric('평가면적',area(sum(rows,'size'))+' ㎡')}${metric('토지 시산가액',money(sum(rows))+' 원','major')}${other?metric('거래사례비교법 · '+(gap>=0?'+':'')+gap.toFixed(1)+'%',money(other)+' 원'):''}</div></div>`;
+    $('summary').innerHTML=`<div class="case"><div><small>${esc(w.currentId||'미저장 평가서')}　·　기준시점 ${esc(w.document.getElementById('sd_gijun')?.textContent||'미입력')}</small><h1>${esc(address)}</h1><small>공시지가기준법 산출 · ${standards.filter(s=>!blank(s.l)).length}개 표준지 · 개별요인 ${bundles.length}묶음</small></div><div class="metrics">${metric('평가면적',area(sum(rows,'size'))+' ㎡')}${metric('토지 시산가액',money(sum(rows))+' 원','major')}${other?metric('거래사례비교법 · '+(gap>=0?'+':'')+gap.toFixed(1)+'%',money(other)+' 원'):''}</div></div>`;
   }
   function renderEvidence(){
     const blocks=w.ETC_BLOCKS||[];
@@ -83,14 +91,35 @@
       return `<tr><td class="left">${chip(letter(b.std),'bundle')}　${esc(standardName(b.std))}</td><td class="left">${ref?esc(w.caseLabel(b.type,b.idx)):'미선정'}<span class="sub">${esc(ref?.c?.loc||'')}</span></td><td class="left">${esc(ps.map(q=>q.no+'번').join(' · '))}</td><td>${auto?decimal(auto,2):'—'}</td><td>${editable?input(decimal(applied,2),'etc:'+i,'그 밖의 요인 '+letter(b.std)+' 결정 보정치',Math.abs(gap)>.05?'changed':''):decimal(applied,2)}</td><td>${auto?chip((gap>0?'+':'')+gap.toFixed(1)+'%',Math.abs(gap)>.05?'warn':'good'):'—'}</td><td>${button('산정 상세','data-etc',p.key,'plain')}</td></tr>`;
     }).join('')}</tbody></table></div>`;
   }
+  function assignment(s){
+    if(grouped())return esc(s.rows.map(p=>p.no+'번').join(' · ')||'배정 대기');
+    if(standards.length===1){
+      const seq=rows.every((p,i)=>p.no===String(i+1));
+      return blank(s.l)?'입력 후 전체 자동 배정':seq&&rows.length>1?'1~'+rows.length+'번 전체':esc(rows.map(p=>p.no+'번').join(' · '))+' 전체';
+    }
+    return '<div class="alloc">'+rows.map(p=>{
+      const on=p.r.stdIdx===s.j&&!waiting.has(p.key)&&!blank(s.l);
+      const hint=p.no+'번 '+p.name+' · '+(on?'재배정 대기':letter(s.j)+'에 배정');
+      return `<button data-slot="${s.j}" data-plot="${esc(p.key)}" aria-label="${esc(hint)}" title="${esc(hint)}" aria-pressed="${on}" ${blank(s.l)?'disabled':''}>${esc(p.no)}</button>`;
+    }).join('')+'</div>';
+  }
+  function stdTitle(s){
+    if(blank(s.l))return button(letter(s.j)+' 표준지 입력하기 →','data-std',s.j,'primary');
+    return `<div class="std-actions"><button class="plain stdtitle" data-filter="${s.j}" title="해당 표준지 필지만 보기">${chip(letter(s.j),'bundle')}　${esc(standardName(s.j))}</button>${button('수정','data-std',s.j,'edit-std')}</div>`;
+  }
   function renderStandards(){
-    $('standards').innerHTML=head('비교표준지 및 공통 근거',standards.length+'개 표준지',button('표준지 조회 · 추가','data-detail','gsStdCard')+button('시점수정 근거','data-detail','gsJbCard')+button('그 밖의 요인 산정','data-detail','gsEtcCard')+button('평가사례','data-detail','gsApprCard')+button('거래사례','data-detail','gsTradeCard'))+`<div class="table-wrap"><table class="std-table"><thead><tr><th class="left">비교표준지</th><th class="left">배정 필지</th><th>공시지가 (원/㎡)</th><th>시점수정</th><th>지역요인</th><th>그 밖의 요인</th><th>개별요인 적용 전 (원/㎡)</th><th>시산가액 소계 (원)</th></tr></thead><tbody>${standards.map(s=>{
+    const count=rows.filter(missing).length;
+    const warning=count&&!grouped()?button('미배정 '+count+'필지','data-filter','missing','missing'):'';
+
+    $('standards').innerHTML=head('비교표준지 및 공통 근거',standards.filter(s=>!blank(s.l)).length+'개 표준지',warning+button('시점수정 근거','data-detail','gsJbCard')+button('그 밖의 요인 산정','data-detail','gsEtcCard')+button('평가사례','data-detail','gsApprCard')+button('거래사례','data-detail','gsTradeCard'))+`<div id="std-editor"></div>
+      ${standards.length>1&&!grouped()?'<div class="alloc-help">'+(waiting.size?'재배정 대기 중 · 새 표준지를 고르기 전까지 금액은 기존 배정 기준입니다. '+button('대기 취소','data-command','reset-wait','plain'):'필지 번호를 누르면 해당 표준지로 이동합니다. 선택된 번호를 다시 누르면 재배정 대기 상태가 됩니다.')+'</div>':''}
+      <div class="table-wrap"><table class="std-table"><thead><tr><th class="left">비교표준지</th><th class="left">배정 필지</th><th>공시지가 (원/㎡)</th><th>시점수정</th><th>지역요인</th><th>그 밖의 요인</th><th>개별요인 적용 전 (원/㎡)</th><th>시산가액 소계 (원)</th></tr></thead><tbody>${standards.map(s=>{
       const price=w.num(s.l['공시지가']), time=w.stdTimeOf(s.j), etcs=Array.from(new Set(s.rows.map(p=>p.r.etc))), mixed=etcs.length>1, etc=etcs[0];
-      return `<tr><td class="left"><button class="plain stdtitle" data-filter="${s.j}">${chip(letter(s.j),'bundle')}　${esc(standardName(s.j))}</button><span class="sub">${esc([s.l['용도지역'],s.l['이용상황'],s.l['도로교통']].filter(Boolean).join(' · '))} · ${esc(w.stdDaegu(s.j))}</span></td><td class="left">${s.rows.length?esc(s.rows.map(p=>p.no+'번').join(' · ')):'배정 대기'}<span class="sub">${s.rows.length}필지 · ${area(sum(s.rows,'size'))}㎡</span></td><td>${input(money(price),'price:'+s.j,'표준지 '+letter(s.j)+' 공시지가','unit')}</td><td>${input(decimal(time,5),'time:'+s.j,'표준지 '+letter(s.j)+' 시점수정')}</td><td>1.000</td><td>${mixed?chip('필지별 상이','warn'):etc===undefined?'—':decimal(etc,2)} ${button('근거','data-detail','gsEtcCard','plain')}</td><td class="base">${mixed||etc===undefined?'—':money(price*time*etc)}</td><td class="money">${money(sum(s.rows))}</td></tr>`;
-    }).join('')}</tbody></table></div>${renderEvidence()}<div class="section-note">표준지별 공시지가·시점수정과 사례별 결정 보정치를 바로 수정할 수 있습니다. 산출 비교치의 세부 근거는 산정 상세에서 확인합니다.</div>`;
+      return `<tr><td class="left">${stdTitle(s)}<span class="sub">${esc([s.l['용도지역'],s.l['이용상황'],s.l['도로교통'],w.stdDaegu(s.j)].filter(Boolean).join(' · '))}</span></td><td class="left">${assignment(s)}<span class="sub">${s.rows.length}필지 · ${area(sum(s.rows,'size'))}㎡</span></td><td>${input(money(price),'price:'+s.j,'표준지 '+letter(s.j)+' 공시지가','unit')}</td><td>${input(decimal(time,5),'time:'+s.j,'표준지 '+letter(s.j)+' 시점수정')}</td><td>1.000</td><td>${mixed?chip('필지별 상이','warn'):etc===undefined?'—':decimal(etc,2)} ${button('근거','data-detail','gsEtcCard','plain')}</td><td class="base">${mixed||etc===undefined?'—':money(price*time*etc)}</td><td class="money">${money(sum(s.rows))}</td></tr>`;
+    }).join('')}</tbody></table></div><div class="std-add">${standards.some(s=>blank(s.l))?'<small>빈 표준지를 입력하면 다음 표준지를 추가할 수 있어요.</small>':button('＋ 표준지 추가 ('+letter(w.STDS.length)+')','data-std',w.STDS.length,'add-row')}${button('선택·순서·삭제','data-detail','gsStdCard','plain')}</div>${renderEvidence()}<div class="section-note">표준지별 공시지가·시점수정과 사례별 결정 보정치를 바로 수정할 수 있습니다. 산출 비교치의 세부 근거는 산정 상세에서 확인합니다.</div>`;
   }
   function renderBundles(){
-    const visible=filter==='all'?bundles:bundles.filter(b=>String(b.j)===filter);
+    const visible=filter==='all'?bundles:bundles.filter(b=>filter==='missing'?b.rows.some(missing):String(b.j)===filter);
     $('bundles').innerHTML=head('개별요인 비교',visible.length+'묶음',button('지대별 비교항목 · 원본 상세','data-detail','gsFacCard'))+`<div class="table-wrap"><table class="bundle-table"><thead><tr><th class="left">개별요인 묶음</th><th class="left">적용 필지</th><th class="center">표준지</th>${Array.from({length:6},(_,k)=>`<th class="center">${visible.length&&visible.every(b=>factorName(b.j,k)===factorName(visible[0].j,k))?esc(factorName(visible[0].j,k)):'조건 '+(k+1)}</th>`).join('')}<th>개별요인 합계</th><th>산출단가 (원/㎡)</th><th>시산가액 소계 (원)</th></tr></thead><tbody>${visible.map(b=>{
       const p=b.rows[0], slots=activeSlots(b.j), same=b.rows.every(q=>q.factors.join('|')===p.factors.join('|')), units=Array.from(new Set(b.rows.map(q=>q.r.calculated)));
       return `<tr><td class="left">${chip(b.name?'묶음 '+b.name:'개별','bundle')} ${b.rows.length>1?'<span class="sub">'+b.rows.length+'필지 함께 수정</span>':''}${!same?chip('값 상이','warn'):''}</td><td class="left">${b.rows.map(q=>button(esc(q.no)+'번','data-inspect',q.key,'plain')).join(' ')}<span class="sub">${esc(b.rows.map(q=>q.l['지번']).filter(Boolean).join(' · '))}</span></td><td class="center">${chip(letter(b.j))}<span class="sub">${esc(w.stdDaegu(b.j))}</span></td>${p.factors.map((v,k)=>`<td class="center">${slots.includes(k)?(same?input(decimal(v,Math.max(2,(String(v).split('.')[1]||'').length)),'factor:'+p.key+':'+k,`${p.no}번 ${factorName(b.j,k)} 조건`,'factor'+(v!==1?' changed':'')):button('상이','data-detail','gsFacCard','plain')):'<span class="muted">—</span>'}</td>`).join('')}<td><b>${same?decimal(p.r.individual):'상이'}</b></td><td>${units.length===1?money(units[0]):'필지별'}</td><td class="money">${money(sum(b.rows))}</td></tr>`;
@@ -106,20 +135,26 @@
     const visible=visibleRows(), done=visible.filter(p=>p.done).length, all=visible.length&&visible.every(p=>checked.has(p.key));
     const selected=rows.filter(p=>checked.has(p.key));
     const partnerName=esc(w.PARTNER?.name||'파트너법인');
-    $('parcels').innerHTML=head('필지별 산출 · 결정단가',`${visible.length}필지 · 검토 ${done}/${visible.length}`,`<input type="search" class="search" placeholder="필지 · 지번 검색" aria-label="필지 검색" id="search" value="${esc(query)}"><select id="std-filter" aria-label="표준지 필터">${option('all','전체 표준지',filter)}${standards.map(s=>option(s.j,`${letter(s.j)} · ${standardName(s.j)}`,filter)).join('')}</select><label><input type="checkbox" id="pending" ${pendingOnly?'checked':''}> 미검토</label>${button(showAttributes?'토지 특성 숨기기':'토지 특성','data-toggle','attributes')}${button(showPartner?'파트너 숨기기':'파트너 비교','data-toggle','partner')}`)+
+    $('parcels').innerHTML=head('필지별 산출 · 결정단가',`${visible.length}필지 · 검토 ${done}/${visible.length}`,`<input type="search" class="search" placeholder="필지 · 지번 검색" aria-label="필지 검색" id="search" value="${esc(query)}"><select id="std-filter" aria-label="표준지 필터">${option('all','전체 표준지',filter)}${rows.some(missing)?option('missing','미배정 필지',filter):''}${standards.map(s=>option(s.j,`${letter(s.j)} · ${standardName(s.j)}`,filter)).join('')}</select><label><input type="checkbox" id="pending" ${pendingOnly?'checked':''}> 미검토</label>${button(showAttributes?'토지 특성 숨기기':'토지 특성','data-toggle','attributes')}${button(showPartner?'파트너 숨기기':'파트너 비교','data-toggle','partner')}`)+
       (selected.length?`<div class="bulk"><b>${selected.length}필지 선택</b><select id="bulk-standard" aria-label="일괄 배정 표준지">${option('','표준지 선택','')}${standards.map(s=>option(s.j,letter(s.j)+' · '+standardName(s.j),'')).join('')}</select>${button('표준지 일괄 배정','data-bulk','assign')}${button('묶음 지정','data-bulk','group')}${button('자동 결정단가','data-bulk','auto')}${button('검토 완료','data-bulk','review')}${button('선택 해제','data-bulk','clear')}</div>`:'')+
-      `<div class="table-wrap"><table class="sheet"><thead><tr><th><input type="checkbox" aria-label="현재 필지 모두 선택" id="select-all" ${all?'checked':''}></th><th class="left">대상 필지</th><th class="left">비교표준지</th><th class="center">요인 묶음</th>${showAttributes?'<th>용도지역</th><th>도로</th><th>형상</th>':''}<th>개별요인</th><th>기타 보정</th><th>산출단가</th><th>결정단가 (원/㎡)</th><th>면적 (㎡)</th><th>시산가액 (원)</th>${showPartner?`<th>${partnerName} (원)</th><th>차이</th>`:''}<th class="center">검토</th></tr></thead><tbody>${visible.map(p=>`<tr class="${checked.has(p.key)?'checked':''}"><td><input type="checkbox" aria-label="${esc(p.no)}번 선택" data-select="${p.key}" ${checked.has(p.key)?'checked':''}></td><td><button class="plain" data-inspect="${p.key}">${rowIdentity(p)}</button></td><td class="left">${stdSelect(p,'assign')}${p.name===standardName(p.r.stdIdx)?'<span class="sub">본건 자체 표준지</span>':''}</td><td class="center">${p.bundle?chip(p.bundle,'bundle'):'—'}</td>${showAttributes?['용도지역','도로교통','형상'].map(k=>`<td>${esc(p.l[k]||'—')}</td>`).join(''):''}<td>${decimal(p.r.individual)}</td><td>${button(decimal(p.r.etc,2),'data-etc',p.key,'plain')}</td><td>${money(p.r.calculated)}</td><td class="decision">${input(w.hasV(p.l.apply)?money(p.r.apply):'',`unit:${p.key}`,`${p.no}번 결정단가`,'unit'+(w.hasV(p.l.apply)?' changed':''),money(p.r.apply))}<span class="sub">${w.hasV(p.l.apply)?'직접 결정':'자동 '+money(p.r.apply)}</span></td><td>${area(p.r.size)}</td><td class="money">${money(p.r.total)}</td>${showPartner?`<td>${p.partnerAmount?money(p.partnerAmount):'—'}</td><td>${p.partnerAmount?((p.r.total/p.partnerAmount-1)*100).toFixed(1)+'%':'—'}</td>`:''}<td class="center"><input type="checkbox" data-review="${p.key}" aria-label="${esc(p.no)}번 검토 완료" ${p.done?'checked':''}></td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="left">${filter==='all'&&!query&&!pendingOnly?'전체 합계':'표시 필지 소계'}</td><td></td><td></td>${showAttributes?'<td></td><td></td><td></td>':''}<td></td><td></td><td></td><td></td><td>${area(sum(visible,'size'))}</td><td>${money(sum(visible))}</td>${showPartner?'<td>'+money(visible.reduce((s,p)=>s+p.partnerAmount,0))+'</td><td></td>':''}<td>${done}/${visible.length}</td></tr></tfoot></table></div>${visible.length?'':'<div class="empty">표시할 필지가 없습니다.</div>'}${renderDetail()}<div class="section-note">결정단가는 비워 두면 기존 앱의 반올림 규칙으로 자동 계산합니다. ${showPartner?button('파트너법인 입력','data-detail','ptnLand'):button('반올림 설정','data-detail','pinLand')}</div>`;
+      `<div class="table-wrap"><table class="sheet"><thead><tr><th><input type="checkbox" aria-label="현재 필지 모두 선택" id="select-all" ${all?'checked':''}></th><th class="left">대상 필지</th><th class="left">비교표준지</th><th class="center">요인 묶음</th>${showAttributes?'<th>용도지역</th><th>도로</th><th>형상</th>':''}<th>개별요인</th><th>기타 보정</th><th>산출단가</th><th>결정단가 (원/㎡)</th><th>면적 (㎡)</th><th>시산가액 (원)</th>${showPartner?`<th>${partnerName} (원)</th><th>차이</th>`:''}<th class="center">검토</th></tr></thead><tbody>${visible.map(p=>`<tr class="${checked.has(p.key)?'checked':''}"><td><input type="checkbox" aria-label="${esc(p.no)}번 선택" data-select="${p.key}" ${checked.has(p.key)?'checked':''}></td><td><button class="plain" data-inspect="${p.key}">${rowIdentity(p)}</button></td><td class="left">${missing(p)?chip('미배정','warn'):''}${stdSelect(p,'assign')}${!missing(p)&&p.name===standardName(p.r.stdIdx)?'<span class="sub">본건 자체 표준지</span>':''}</td><td class="center">${p.bundle?chip(p.bundle,'bundle'):'—'}</td>${showAttributes?['용도지역','도로교통','형상'].map(k=>`<td>${esc(p.l[k]||'—')}</td>`).join(''):''}<td>${decimal(p.r.individual)}</td><td>${button(decimal(p.r.etc,2),'data-etc',p.key,'plain')}</td><td>${money(p.r.calculated)}</td><td class="decision">${input(w.hasV(p.l.apply)?money(p.r.apply):'',`unit:${p.key}`,`${p.no}번 결정단가`,'unit'+(w.hasV(p.l.apply)?' changed':''),money(p.r.apply))}<span class="sub">${w.hasV(p.l.apply)?'직접 결정':'자동 '+money(p.r.apply)}</span></td><td>${area(p.r.size)}</td><td class="money">${money(p.r.total)}</td>${showPartner?`<td>${p.partnerAmount?money(p.partnerAmount):'—'}</td><td>${p.partnerAmount?((p.r.total/p.partnerAmount-1)*100).toFixed(1)+'%':'—'}</td>`:''}<td class="center"><input type="checkbox" data-review="${p.key}" aria-label="${esc(p.no)}번 검토 완료" ${p.done?'checked':''}></td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="left">${filter==='all'&&!query&&!pendingOnly?'전체 합계':'표시 필지 소계'}</td><td></td><td></td>${showAttributes?'<td></td><td></td><td></td>':''}<td></td><td></td><td></td><td></td><td>${area(sum(visible,'size'))}</td><td>${money(sum(visible))}</td>${showPartner?'<td>'+money(visible.reduce((s,p)=>s+p.partnerAmount,0))+'</td><td></td>':''}<td>${done}/${visible.length}</td></tr></tfoot></table></div>${visible.length?'':'<div class="empty">표시할 필지가 없습니다.</div>'}${renderDetail()}<div class="section-note">결정단가는 비워 두면 기존 앱의 반올림 규칙으로 자동 계산합니다. ${showPartner?button('파트너법인 입력','data-detail','ptnLand'):button('반올림 설정','data-detail','pinLand')}</div>`;
   }
   function renderFooter(){
     const done=rows.filter(p=>p.done).length, delta=sum(rows)-baseline;
     $('footer').innerHTML=`<div><small>전체 토지 시산가액</small><strong>${money(sum(rows))} 원</strong></div><div><small>작업 시작 대비</small><b class="${delta?'warning':''}">${delta>0?'+':''}${money(delta)} 원</b></div><div><small>검토 ${done} / ${rows.length}필지</small><div class="progress"><span style="width:${rows.length?100*done/rows.length:0}%"></span></div></div><span class="spacer"></span>${button('↶ 되돌리기','data-command','undo')}${button('미검토만 보기','data-command','pending')}${button('거래사례비교법 →','data-go','georae','primary')}`;
   }
   function draw(){
-    read();renderSummary();renderStandards();renderBundles();renderParcels();renderFooter();
+    read();renderSummary();renderStandards();
+    editor?.mount(standards.find(s=>blank(s.l))?.j);
+    if(grouped()){
+      $('bundles').innerHTML='<div class="empty">일단지의 묶음 배정과 요인 비교는 '+button('일단지 상세','data-detail','gsFacCard')+'에서 편집하세요.</div>';
+      $('parcels').innerHTML=$('footer').innerHTML='';
+    }else{renderBundles();renderParcels();renderFooter();}
+    highlight();
   }
   function update(){w.calcGongsi();w.saveForm();w.histFlush();draw();}
   function mark(p,done){
-    if(!w.currentId||done&&(!p.r.apply||!p.r.calculated)){notify('저장된 평가서와 산출·결정단가를 확인하세요.');return;}
+    if(!w.currentId||done&&(missing(p)||!p.r.apply||!p.r.calculated)){notify('저장된 평가서와 산출·결정단가를 확인하세요.');return;}
     if(done)w.parcelStore.setItem(p.review,p.signature);else w.parcelStore.removeItem(p.review);
   }
   function commit(el){
@@ -139,8 +174,8 @@
     if(action==='clear'){checked.clear();draw();return;}
     if(action==='review'){selected.forEach(p=>mark(p,true));draw();return;}
     if(action==='assign'){
-      const value=$('bulk-standard').value;if(value===''){notify('배정할 표준지를 선택하세요.');return;}
-      w.histFlush();selected.forEach(p=>w.setLandStd(p.r.key,false,Number(value)));update();notify('표준지 배정 완료 · 개별요인과 직접 결정단가를 확인하세요.');return;
+      const value=$('bulk-standard').value;if(value===''||blank(w.STDS[+value])){notify('배정할 표준지를 선택하세요.');return;}
+      w.histFlush();selected.forEach(p=>{waiting.delete(p.key);w.setLandStd(p.r.key,false,Number(value));});update();notify('표준지 배정 완료 · 개별요인과 직접 결정단가를 확인하세요.');return;
     }
     if(action==='auto'){
       if(!confirm(`${selected.length}필지의 직접 결정단가를 비우고 자동 산정할까요?`))return;
@@ -157,22 +192,32 @@
   }
   document.addEventListener('click',e=>{
     const button=e.target.closest('button');if(!button)return;const d=button.dataset;
+    if(d.std!==undefined){editor.open(+d.std);return;}
+    if(d.slot!==undefined){
+      const p=parcel(d.plot),j=+d.slot;
+      if(!p||blank(w.STDS[j]))return;
+      if(p.r.stdIdx===j&&!waiting.has(p.key)){waiting.add(p.key);draw();return;}
+      waiting.delete(p.key);filter='all';w.histFlush();w.setLandStd(p.r.key,false,j);update();
+      notify(p.no+'번 → 표준지 '+letter(j)+' 배정 · 요인과 결정단가를 확인하세요.');return;
+    }
+    if(d.command==='reset-wait'){waiting.clear();draw();return;}
+    if(waiting.size&&(d.go||d.detail||d.etc!==undefined)&&!confirm('재배정 대기 필지는 기존 표준지를 유지합니다. 이동할까요?'))return;
     if(d.go)w.parcelGo(d.go);
     else if(d.jump)$(d.jump)?.scrollIntoView({block:'start'});
     else if(d.detail){w.parcelDetail(d.detail);if(d.detail==='ptnLand')w.document.getElementById(d.detail).open=true;}
-    else if(d.filter!==undefined){filter=String(d.filter);query='';pendingOnly=false;draw();}
+    else if(d.filter!==undefined){filter=filter===d.filter?'all':String(d.filter);query='';pendingOnly=false;draw();$('parcels').scrollIntoView({block:'start'});}
     else if(d.inspect!==undefined){detailKey=d.inspect||null;draw();if(detailKey)document.querySelector('.selected-detail')?.scrollIntoView({block:'nearest'});}
     else if(d.etc!==undefined){const p=parcel(d.etc);w.parcelDetail('gsEtcCard');w.editEtcPair(p.r.key);}
     else if(d.review!==undefined){const p=parcel(d.review);mark(p,!p.done);draw();}
     else if(d.toggle){if(d.toggle==='attributes')showAttributes=!showAttributes;else if(d.toggle==='evidence')showEvidence=!showEvidence;else showPartner=!showPartner;draw();}
     else if(d.bulk)bulk(d.bulk);
-    else if(d.command==='undo'){w.histUndo();w.calcGongsi();draw();}
+    else if(d.command==='undo'){waiting.clear();editor?.reset();w.histUndo();w.calcGongsi();draw();}
     else if(d.command==='pending'){pendingOnly=true;filter='all';query='';draw();$('parcels').scrollIntoView({block:'start'});}
   });
   document.addEventListener('change',e=>{
     const el=e.target,d=el.dataset;
     if(d.edit)commit(el);
-    else if(d.assign!==undefined){w.histFlush();w.setLandStd(parcel(d.assign).r.key,false,Number(el.value));update();}
+    else if(d.assign!==undefined){if(blank(w.STDS[+el.value])){draw();notify('표준지를 먼저 입력하세요.');return;}waiting.delete(d.assign);w.histFlush();w.setLandStd(parcel(d.assign).r.key,false,Number(el.value));update();}
     else if(d.select!==undefined){if(el.checked)checked.add(d.select);else checked.delete(d.select);draw();}
     else if(d.review!==undefined){mark(parcel(d.review),el.checked);draw();}
     else if(d.note!==undefined){const p=parcel(d.note);w.histFlush();p.l.gop=el.value;w.facGrpPush(p.r.key,'gop');update();}
@@ -191,12 +236,22 @@
     }
   });
   document.addEventListener('focusin',e=>{if(e.target.dataset.edit)e.target.select();});
-  window.refresh=()=>{
-    if(w.isLandGroup()&&!w.zoneMode()){
-      $('summary').innerHTML='<div class="empty panel">일단지 평가는 상세 편집 화면에서 진행합니다. '+button('일단지 상세','data-detail','gsStdCard')+'</div>';
-      $('standards').innerHTML=$('bundles').innerHTML=$('parcels').innerHTML=$('footer').innerHTML='';return;
+  function highlight(){
+    const nav=document.querySelector('.top');if(!nav)return;
+    const h=nav.offsetHeight;
+    document.documentElement.style.setProperty('--bar',h+'px');
+    let active='standards';
+    for(const id of ['bundles','parcels']){
+      const el=$(id);if(el.offsetHeight&&el.getBoundingClientRect().top<=h+32)active=id;
     }
-    draw();
-  };
+    if(!grouped()&&window.scrollY>0&&window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-2)active='parcels';
+    nav.querySelectorAll('[data-jump]').forEach(b=>{
+      if(b.dataset.jump===active)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
+      b.disabled=grouped()&&b.dataset.jump==='parcels';
+    });
+  }
+  window.addEventListener?.('scroll',highlight,{passive:true});
+  window.addEventListener?.('resize',highlight);
+  window.refresh=()=>{waiting.clear();editor?.reset();draw();};
   window.refresh();
 })();
