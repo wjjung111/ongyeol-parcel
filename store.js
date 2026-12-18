@@ -1,5 +1,5 @@
 (async()=>{
- const prefix='tojigeonmul-', list=prefix+'list', key=prefix+'case:', valid=/^tojigeonmul-(case:|bak:|memo:|trash$|list$|v0\.2$|v2-studio$)/;
+ const prefix='tojigeonmul-', list=prefix+'list', key=prefix+'case:';
  const db=await new Promise((ok,no)=>{
   const r=indexedDB.open('ongyeol-parcel-1',1);
   r.onupgradeneeded=()=>r.result.createObjectStore('data');
@@ -39,37 +39,23 @@
   })
  }
  function backup(){
-  const data=Object.fromEntries([...map].filter(([k])=>valid.test(k)||k.startsWith('review:')||k.startsWith('original:')||k==='parcel-draft'));
+  const data=Object.fromEntries([...map].filter(([k])=>parcelMigration.valid(k)));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'ongyeol-parcel',data})],{type:'application/json'}));
   a.download='온결-다필지-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }
- async function migrate(src){
-  const add=new Map(),arr=JSON.parse(map.get(list)||'[]'),ids=new Set(arr.map(c=>c.id));
-  const get=k=>src?src[k]:localStorage.getItem(k);
-  const old=JSON.parse(decode(list,get(list))||'[]');
-  let count=0;
-  for(const k of Object.keys(src||localStorage)){
-   if(k.startsWith('original:')&&map.has(key+k.slice(9)))continue;
-   if(k===list||map.has(k)||!(valid.test(k)||src&&(k.startsWith('review:')||k.startsWith('original:')||k==='parcel-draft')))continue;
-   if(typeof get(k)!=='string')continue;
-   const v=decode(k,get(k));
-   if(v.startsWith('\x01LZ1'))throw Error('압축 자료 확인이 필요합니다');
-   if(k.startsWith(key)){
-    const id=k.slice(key.length),o=JSON.parse(v);
-    if(!ids.has(id)){arr.push(old.find(c=>c.id===id)||{id,updated:o.updated||0});ids.add(id)}
-    count++
-   }
-   add.set(k,v)
+ function originalLocal(){
+  const data={};
+  for(let i=0;i<localStorage.length;i++){
+   const k=localStorage.key(i);if(k&&k.startsWith(prefix)&&parcelMigration.valid(k))data[k]=localStorage.getItem(k);
   }
-  if(!map.has(list))arr.sort((a,b)=>old.findIndex(c=>c.id===a.id)-old.findIndex(c=>c.id===b.id));
-  if(!map.has(list)||count)add.set(list,JSON.stringify(arr));
-  const missing=old.filter(c=>!map.has(key+c.id)&&!add.has(key+c.id)).length;
-  if(!map.has('imported'))add.set('imported',String(count));
-  await write(add);add.forEach((v,k)=>map.set(k,v));
-  if(missing)alert('원본 목록 중 본문이 없는 평가서 '+missing+'건은 원본 백업 파일에서 가져와 주세요.');
-  return count
+  return data
  }
- if(!map.has('imported'))await migrate();
+ async function migrate(src=originalLocal(),options={}){
+  const {add,stats}=parcelMigration.plan(map,src,decode,options);
+  if(!map.has('imported'))add.set('imported',String(stats.created));
+  if(add.size){await write(add);add.forEach((v,k)=>map.set(k,v))}
+  return stats
+ }
  async function readOriginal(){
     const g=localStorage.getItem('arap-gh-gist-id'),t=localStorage.getItem('arap-gh-token');
     if(!t||!g||!/^[0-9a-f]+$/i.test(g))throw Error('이 브라우저에 연결된 기존 백업이 없습니다. 기존 토건의 JSON 백업 파일을 이용하세요.');
@@ -82,29 +68,54 @@
      if(new URL(f.raw_url).origin!=='https://gist.githubusercontent.com')throw Error('백업 주소 확인 필요');
      raw=await (await fetch(f.raw_url,{cache:'no-store',signal:AbortSignal.timeout(15000)})).text()
     }
-    const obj=JSON.parse(raw),data={[list]:JSON.stringify(obj.list)};
+    const obj=JSON.parse(raw);if(!Array.isArray(obj.list)||!obj.cases)throw Error('기존 백업의 평가서 목록을 확인하세요.');
+    const data={[list]:JSON.stringify(obj.list)};
     for(const it of obj.list){
      data[key+it.id]=obj.cases[it.id];
      if(obj.memos?.[it.id])data[prefix+'memo:'+it.id]=obj.memos[it.id]
     }
     return data
  }
+ // One-time complete import for both brand-new and previously installed copies.
+ // Subsequent edits are independent, so a refresh never silently pulls old data back.
+ let migration=JSON.parse(map.get('migration-v3')||'null');
+ if(!migration){
+  const local=await migrate(originalLocal(),{preferNewer:true});
+  let cloud=null,error='';
+  try{cloud=await migrate(await readOriginal(),{preferNewer:true})}catch(e){error='기존 GitHub 백업 확인 필요';}
+  migration={local,cloud,error,at:new Date().toISOString()};
+  await write([['migration-v3',JSON.stringify(migration)]]);map.set('migration-v3',JSON.stringify(migration));
+ }
+ function migrationStatus(){
+  const source=JSON.parse(decode(list,localStorage.getItem(list))||'[]');
+  const archive=JSON.parse(map.get(prefix+'trash')||'[]');
+  return {
+   original:source.length, copied:source.filter(c=>map.has(key+c.id)).length,
+   archived:source.filter(c=>!map.has(key+c.id)&&archive.some(t=>t.id===c.id)).length,
+   total:JSON.parse(map.get(list)||'[]').length,
+   memos:[...map.keys()].filter(k=>k.startsWith(prefix+'memo:')).length,
+   history:[...map.keys()].filter(k=>k.startsWith(prefix+'bak:')).length,
+   trash:archive.length, cloud:migration.cloud?.source??null, warning:migration.error,
+   invalid:(migration.local?.invalid||0)+(migration.cloud?.invalid||0),
+  };
+ }
  window.parcelStore={
   pull:()=>pullOriginal({map,write,remote:readOriginal,ready:()=>!failed&&window.saveStatus!=='❌'}),
   getItem:k=>map.get(k)??null,setItem:(k,v)=>set(k,String(v)),removeItem:k=>set(k,null),
-  key:i=>[...map.keys()][i]??null,get length(){return map.size},backup,
+  key:i=>[...map.keys()][i]??null,get length(){return map.size},backup,migrationStatus,
 
   async fromBackup(){
    try{
     const data=await readOriginal();
-    window.histFlush();const n=await migrate(data);
-    alert('기존 백업에서 '+n+'건 추가 · 같은 번호는 유지했습니다.');location.reload()
+    window.histFlush();const s=await migrate(data);
+    migration={...migration,cloud:s,error:''};await write([['migration-v3',JSON.stringify(migration)]]);map.set('migration-v3',JSON.stringify(migration));
+    alert('기존 백업에서 '+s.created+'건 추가 · 이전 버전 '+s.preserved+'건 보존'+(s.missing||s.invalid?' · 확인 필요 '+(s.missing+s.invalid)+'건':''));location.reload()
    }catch(e){alert(e.message)}
   },
   async importFile(file){
    try{window.histFlush();const obj=file?JSON.parse(await file.text()):null;
     if(file&&(!['ongyeol-backup','ongyeol-parcel'].includes(obj.app)||!obj.data))throw Error('온결 백업 JSON을 선택하세요.');
-    const n=await migrate(obj?.data);alert('평가서 '+n+'건 추가 · 같은 번호는 유지했습니다.');location.reload()
+    const s=await migrate(obj?.data);alert('평가서 '+s.created+'건 추가 · 이전 버전 '+s.preserved+'건 보존'+(s.missing||s.invalid?' · 확인 필요 '+(s.missing+s.invalid)+'건':''));location.reload()
    }catch(e){alert(e.message)}
   },
   guard(){window.addEventListener('beforeunload',e=>{if(pending||failed){e.preventDefault();e.returnValue=''}})}
